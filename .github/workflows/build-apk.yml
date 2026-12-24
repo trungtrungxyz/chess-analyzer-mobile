@@ -19,6 +19,7 @@ jobs:
           java-version: 21
       - name: Install & Build Web
         run: |
+          rm -f package-lock.json
           npm install
           npm run build
           npx cap sync android
