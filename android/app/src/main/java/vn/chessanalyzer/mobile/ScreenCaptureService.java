@@ -254,7 +254,7 @@ public class ScreenCaptureService extends Service {
 
             int[] sig = BoardDetector.boardSignature(scaled);
             int diffLast = BoardDetector.signatureDiffCells(sig, lastSavedSig);
-            if (lastSavedSig == null || (diffLast >= 2 && diffLast <= 14) || diffLast >= 28) {
+            if (lastSavedSig == null || (diffLast >= 1 && diffLast <= 16) || diffLast >= 26) {
                 if (pendingSig != null && BoardDetector.signatureDiffCells(sig, pendingSig) <= 1) {
                     pendingStreak++;
                 } else {
@@ -264,7 +264,7 @@ public class ScreenCaptureService extends Service {
                 if (pendingStreak >= 2) {
                     if (capturedFrames.size() < MAX_FRAMES) {
                         ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                        scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos);
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 85, baos);
                         capturedFrames.add(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP));
                         lastSavedSig = sig;
                         pendingSig = null;

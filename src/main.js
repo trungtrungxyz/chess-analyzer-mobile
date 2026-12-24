@@ -672,12 +672,16 @@ function initAndroidRecorder() {
 
       const frames = res.frames || [];
       if (frames.length < 2) {
-        $("rec-status").textContent = "Chưa ghi nhận đủ nước đi (cần mở ván từ thế cờ ban đầu).";
+        const msg = `Chưa ghi nhận đủ khung hình bàn cờ (chỉ chụp được ${frames.length} ảnh). Hãy đảm bảo bạn bắt đầu ghi TRƯỚC khi vào ván mới và thấy thông báo "Đã nhận diện bàn cờ" trên thanh trạng thái.`;
+        $("rec-status").textContent = msg;
+        alert(msg);
         return;
       }
       const games = await reconstructGamesFromFrames(frames, "*");
       if (!games.length) {
-        $("rec-status").textContent = `Đã chụp ${frames.length} ảnh nhưng chưa nhận ra ván cờ hợp lệ từ thế cờ ban đầu.`;
+        const msg = `Đã chụp ${frames.length} ảnh bàn cờ nhưng chưa nhận ra đủ nước đi từ thế cờ ban đầu.`;
+        $("rec-status").textContent = msg;
+        alert(msg);
         return;
       }
       const st = loadSettings();

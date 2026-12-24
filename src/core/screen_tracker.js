@@ -27,8 +27,8 @@ function loadImageData192(base64Jpeg) {
 
 function cellBg(data, x0, y0) {
   const pts = [
-    [x0 + 1, y0 + 1], [x0 + 22, y0 + 1],
-    [x0 + 1, y0 + 22], [x0 + 22, y0 + 22],
+    [x0 + 2, y0 + 2], [x0 + 21, y0 + 2],
+    [x0 + 2, y0 + 21], [x0 + 21, y0 + 21],
   ];
   const rs = [], gs = [], bs = [];
   for (const [x, y] of pts) {
@@ -127,9 +127,9 @@ function looksLikeStart(occGrid) {
   }
   empty.sort((a, b) => a - b);
   pieces.sort((a, b) => a - b);
-  const eHi = empty[Math.floor(empty.length * 0.94)];
-  const pLo = pieces[Math.floor(pieces.length * 0.06)];
-  if (pLo <= eHi + 0.025) return false;
+  const eHi = empty[Math.floor(empty.length * 0.90)];
+  const pLo = pieces[Math.floor(pieces.length * 0.10)];
+  if (pLo <= eHi + 0.015) return false;
   const thr = (eHi + pLo) / 2;
   let match = 0;
   for (let j = 0; j < 8; j++) {
@@ -138,7 +138,7 @@ function looksLikeStart(occGrid) {
       if ((occGrid[j][i] > thr) === want) match++;
     }
   }
-  return match >= 62;
+  return match >= 60;
 }
 
 class MobileRecognizer {
