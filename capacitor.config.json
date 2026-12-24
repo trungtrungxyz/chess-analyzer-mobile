@@ -1,0 +1,8 @@
+{
+  "appId": "vn.chessanalyzer.mobile",
+  "appName": "Chess Analyzer VN",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": true
+  }
+}
