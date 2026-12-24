@@ -82,6 +82,9 @@ public class ScreenRecorderPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("frames", arr);
         ret.put("count", frames.size());
+        ret.put("diagImages", ScreenCaptureService.diagImages);
+        ret.put("diagBoards", ScreenCaptureService.diagBoards);
+        ret.put("diagError", ScreenCaptureService.diagError);
         call.resolve(ret);
     }
 

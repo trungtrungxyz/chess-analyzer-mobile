@@ -48,6 +48,9 @@ public class ScreenCaptureService extends Service {
 
     public static volatile boolean isRunning = false;
     public static volatile String statusText = "Chưa bật ghi màn hình.";
+    public static volatile int diagImages = 0;
+    public static volatile int diagBoards = 0;
+    public static volatile String diagError = "";
     private static final List<String> capturedFrames = Collections.synchronizedList(new ArrayList<>());
 
     private MediaProjection mediaProjection;
@@ -59,6 +62,7 @@ public class ScreenCaptureService extends Service {
     private Rect boardRect = null;
     private int[] lastSavedSig = null;
     private int[] pendingSig = null;
+    private Bitmap pendingBmp = null;
     private int pendingStreak = 0;
     private int lostCount = 0;
     private int capW = 540, capH = 960;
@@ -91,6 +95,7 @@ public class ScreenCaptureService extends Service {
             int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED);
             Intent data = intent.getParcelableExtra(EXTRA_DATA);
             if (data == null) {
+                diagError = "Thiếu dữ liệu quyền MediaProjection.";
                 stopSelf();
                 return START_NOT_STICKY;
             }
@@ -141,13 +146,36 @@ public class ScreenCaptureService extends Service {
         if (nm != null) nm.notify(NOTIF_ID, buildNotif(text));
     }
 
+    private void clearPending() {
+        if (pendingBmp != null) {
+            pendingBmp.recycle();
+            pendingBmp = null;
+        }
+        pendingSig = null;
+        pendingStreak = 0;
+    }
+
+    private void commitPending() {
+        if (pendingBmp == null || pendingSig == null) return;
+        if (capturedFrames.size() < MAX_FRAMES) {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            pendingBmp.compress(Bitmap.CompressFormat.JPEG, 85, baos);
+            capturedFrames.add(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP));
+            lastSavedSig = pendingSig;
+            updateNotif("Đang ghi ván: đã lưu " + capturedFrames.size() + " trạng thái bàn cờ");
+        }
+        clearPending();
+    }
+
     private void startCapture(int resultCode, Intent data) {
         capturedFrames.clear();
         boardRect = null;
         lastSavedSig = null;
-        pendingSig = null;
-        pendingStreak = 0;
+        clearPending();
         lostCount = 0;
+        diagImages = 0;
+        diagBoards = 0;
+        diagError = "";
 
         DisplayMetrics dm = new DisplayMetrics();
         WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
@@ -159,35 +187,42 @@ public class ScreenCaptureService extends Service {
         capW = Math.round(sw * scale);
         capH = Math.round(sh * scale);
 
-        MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-        mediaProjection = mpm.getMediaProjection(resultCode, data);
-        if (mediaProjection == null) {
-            stopSelf();
-            return;
-        }
-
-        workerThread = new HandlerThread("ChessCapWorker");
-        workerThread.start();
-        workerHandler = new Handler(workerThread.getLooper());
-
-        mediaProjection.registerCallback(new MediaProjection.Callback() {
-            @Override
-            public void onStop() {
-                stopCapture();
+        try {
+            MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+            mediaProjection = mpm.getMediaProjection(resultCode, data);
+            if (mediaProjection == null) {
+                diagError = "getMediaProjection trả về null.";
                 stopSelf();
+                return;
             }
-        }, workerHandler);
 
-        imageReader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2);
-        virtualDisplay = mediaProjection.createVirtualDisplay(
-            "ChessVN", capW, capH, dm.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader.getSurface(), null, workerHandler
-        );
+            workerThread = new HandlerThread("ChessCapWorker");
+            workerThread.start();
+            workerHandler = new Handler(workerThread.getLooper());
 
-        isRunning = true;
-        updateNotif("Đang theo dõi màn hình – hãy mở app cờ vua!");
-        workerHandler.postDelayed(tickRunnable, 600);
+            mediaProjection.registerCallback(new MediaProjection.Callback() {
+                @Override
+                public void onStop() {
+                    stopCapture();
+                    stopSelf();
+                }
+            }, workerHandler);
+
+            imageReader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2);
+            virtualDisplay = mediaProjection.createVirtualDisplay(
+                "ChessVN", capW, capH, dm.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                imageReader.getSurface(), null, workerHandler
+            );
+
+            isRunning = true;
+            updateNotif("Đang theo dõi màn hình – hãy mở app cờ vua!");
+            workerHandler.postDelayed(tickRunnable, 500);
+        } catch (Throwable t) {
+            diagError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            stopCapture();
+            stopSelf();
+        }
     }
 
     private final Runnable tickRunnable = new Runnable() {
@@ -196,40 +231,59 @@ public class ScreenCaptureService extends Service {
             if (!isRunning) return;
             try {
                 processLatestFrame();
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                diagError = t.getClass().getSimpleName() + ": " + t.getMessage();
             }
             if (isRunning && workerHandler != null) {
-                workerHandler.postDelayed(this, 420);
+                workerHandler.postDelayed(this, 400);
             }
         }
     };
 
     private void processLatestFrame() {
         if (imageReader == null) return;
+        // Bỏ qua khi chính Chess Analyzer VN đang hiện trên màn hình
+        if (MainActivity.isInForeground) {
+            Image skip = imageReader.acquireLatestImage();
+            if (skip != null) skip.close();
+            return;
+        }
+
         Image img = imageReader.acquireLatestImage();
-        if (img == null) return;
+        if (img == null) {
+            // Màn hình đứng yên không có khung mới -> nếu đang có pendingBmp thì bàn cờ đã ổn định -> lưu ngay!
+            if (pendingBmp != null) {
+                commitPending();
+            }
+            return;
+        }
+
+        diagImages++;
+        Bitmap raw = null;
         Bitmap full = null;
         Bitmap crop = null;
         Bitmap scaled = null;
         try {
-            // Bỏ qua khi chính Chess Analyzer VN đang hiện trên màn hình
-            if (MainActivity.isInForeground) return;
-
             Image.Plane plane = img.getPlanes()[0];
             ByteBuffer buf = plane.getBuffer();
             int pixelStride = plane.getPixelStride();
             int rowStride = plane.getRowStride();
             int rowPadding = rowStride - pixelStride * capW;
-            full = Bitmap.createBitmap(capW + rowPadding / pixelStride, capH, Bitmap.Config.ARGB_8888);
-            full.copyPixelsFromBuffer(buf);
+            int bufW = capW + rowPadding / pixelStride;
+            raw = Bitmap.createBitmap(bufW, capH, Bitmap.Config.ARGB_8888);
+            raw.copyPixelsFromBuffer(buf);
+            // Cắt bỏ phần padding đen ở mép phải GPU để tọa độ bàn cờ luôn chính xác
+            full = (bufW != capW) ? Bitmap.createBitmap(raw, 0, 0, capW, capH) : raw;
 
             if (boardRect == null) {
                 boardRect = BoardDetector.findBoard(full);
                 if (boardRect != null) {
+                    diagBoards++;
                     lostCount = 0;
                     updateNotif("Đã nhận diện bàn cờ! Đang ghi nước đi...");
+                } else {
+                    return;
                 }
-                return;
             }
 
             if (boardRect.right > full.getWidth() || boardRect.bottom > full.getHeight()) {
@@ -239,10 +293,9 @@ public class ScreenCaptureService extends Service {
             crop = Bitmap.createBitmap(full, boardRect.left, boardRect.top, boardRect.width(), boardRect.height());
             scaled = Bitmap.createScaledBitmap(crop, 192, 192, true);
 
-            // Kiểm tra bàn cờ có còn trên màn hình không
             int[] px = new int[192 * 192];
             scaled.getPixels(px, 0, 192, 0, 0, 192, 192);
-            if (BoardDetector.checkerScore(px, 192, 192, 0, 0, 24f) < 34) {
+            if (BoardDetector.checkerScore(px, 192, 192, 0, 0, 24f) < 32) {
                 lostCount++;
                 if (lostCount > 10) {
                     boardRect = null;
@@ -257,34 +310,32 @@ public class ScreenCaptureService extends Service {
             if (lastSavedSig == null || (diffLast >= 1 && diffLast <= 16) || diffLast >= 26) {
                 if (pendingSig != null && BoardDetector.signatureDiffCells(sig, pendingSig) <= 1) {
                     pendingStreak++;
+                    if (pendingBmp != null) pendingBmp.recycle();
+                    pendingBmp = scaled.copy(Bitmap.Config.ARGB_8888, false);
+                    if (pendingStreak >= 2) {
+                        commitPending();
+                    }
                 } else {
+                    clearPending();
                     pendingSig = sig;
+                    pendingBmp = scaled.copy(Bitmap.Config.ARGB_8888, false);
                     pendingStreak = 1;
                 }
-                if (pendingStreak >= 2) {
-                    if (capturedFrames.size() < MAX_FRAMES) {
-                        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                        scaled.compress(Bitmap.CompressFormat.JPEG, 85, baos);
-                        capturedFrames.add(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP));
-                        lastSavedSig = sig;
-                        pendingSig = null;
-                        pendingStreak = 0;
-                        updateNotif("Đang ghi ván: đã lưu " + capturedFrames.size() + " trạng thái bàn cờ");
-                    }
-                }
             } else {
-                pendingSig = null;
-                pendingStreak = 0;
+                clearPending();
             }
         } finally {
             img.close();
             if (scaled != null && scaled != crop) scaled.recycle();
             if (crop != null) crop.recycle();
-            if (full != null) full.recycle();
+            if (full != null && full != raw) full.recycle();
+            if (raw != null) raw.recycle();
         }
     }
 
     private void stopCapture() {
+        // Nếu còn 1 khung hình ổn định đang chờ, lưu nốt trước khi dừng
+        if (pendingBmp != null) commitPending();
         isRunning = false;
         statusText = "Đã dừng ghi màn hình.";
         if (workerHandler != null) workerHandler.removeCallbacksAndMessages(null);

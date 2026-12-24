@@ -672,7 +672,8 @@ function initAndroidRecorder() {
 
       const frames = res.frames || [];
       if (frames.length < 2) {
-        const msg = `Chưa ghi nhận đủ khung hình bàn cờ (chỉ chụp được ${frames.length} ảnh). Hãy đảm bảo bạn bắt đầu ghi TRƯỚC khi vào ván mới và thấy thông báo "Đã nhận diện bàn cờ" trên thanh trạng thái.`;
+        const diag = `(ảnh màn hình nhận được: ${res.diagImages ?? 0}, lần thấy bàn cờ: ${res.diagBoards ?? 0}${res.diagError ? ", lỗi: " + res.diagError : ""})`;
+        const msg = `Chưa ghi nhận đủ nước đi (chụp được ${frames.length} ảnh bàn cờ). ${diag}\n\nLưu ý trên Android 14/15: khi hộp thoại xin quyền quay màn hình hiện ra, hãy chọn "Toàn bộ màn hình" (Entire screen) thay vì "Một ứng dụng".`;
         $("rec-status").textContent = msg;
         alert(msg);
         return;
