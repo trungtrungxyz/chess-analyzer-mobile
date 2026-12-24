@@ -1,5 +1,6 @@
 import "./styles.css";
 import { Chess } from "chess.js";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { StockfishWorker, winPct, fmtScore } from "./core/engine.js";
 import { parsePgnGames, analyzeGame, gameReportHtml, classifyMove } from "./core/analysis.js";
 import { CLASSES, explainMove, sanLine, esc } from "./core/explain.js";
@@ -8,8 +9,13 @@ import {
   deleteGame, refreshMyColors, fetchLichess, fetchChessCom,
 } from "./core/storage.js";
 import { computeStats, statsToHtml } from "./core/stats.js";
+import { computePlayerProfile, buildTrainingPuzzles, SKILL_META } from "./core/coach.js";
+import { reconstructGamesFromFrames } from "./core/screen_tracker.js";
 import { ChessBoardUI } from "./ui/board.js";
-import { drawEvalGraph, drawTrendChart } from "./ui/charts.js";
+import { drawEvalGraph, drawTrendChart, drawRadarChart, drawEloChart } from "./ui/charts.js";
+
+const ScreenRecorder = registerPlugin("ScreenRecorder");
+let recordingActive = false;
 
 const $ = (id) => document.getElementById(id);
 
@@ -31,6 +37,10 @@ window.addEventListener("resize", () => {
   boardUI.resize();
   redrawEvalGraph();
   if ($("page-stats").classList.contains("active")) refreshStats();
+  if ($("page-coach").classList.contains("active")) {
+    puzzleBoardUI.resize();
+    refreshCoach(false);
+  }
 });
 
 // ------------------------------------------------------------------ Navigation Tabs
@@ -44,6 +54,9 @@ function switchTab(name) {
     redrawEvalGraph();
   } else if (name === "library") {
     refreshLibrary();
+  } else if (name === "coach") {
+    puzzleBoardUI.resize();
+    refreshCoach(false);
   } else if (name === "stats") {
     refreshStats();
   }
@@ -272,6 +285,11 @@ function startLiveOn(fen) {
 }
 
 $("chk-live-sf").addEventListener("change", (e) => {
+  if (e.target.checked && recordingActive) {
+    e.target.checked = false;
+    alert("Chế độ chơi công bằng: tạm khóa gợi ý Stockfish trong lúc đang ghi màn hình.");
+    return;
+  }
   if (e.target.checked) {
     const fen = inVariation ? varFens[varFens.length - 1] : mainFens[curPly];
     startLiveOn(fen);
@@ -317,6 +335,7 @@ async function runAnalysis(gameId) {
       }
       refreshLibrary();
       refreshStats();
+      refreshCoach(true);
     }
   } catch (err) {
     alert("Lỗi phân tích: " + err.message);
@@ -467,6 +486,132 @@ $("btn-an-all").addEventListener("click", async () => {
   }
 });
 
+// ------------------------------------------------------------------ Coach & Interactive Puzzles
+const PZ_SOLVED_KEY = "chessvn_mobile_pz_solved";
+let puzzleList = [];
+let puzzleIdx = 0;
+let puzzleSolved = parseInt(localStorage.getItem(PZ_SOLVED_KEY) || "0", 10) || 0;
+let currentPuzzleDone = false;
+
+const puzzleBoardUI = new ChessBoardUI($("puzzle-canvas"), onPuzzleMove);
+
+function showPuzzle(idx) {
+  if (!puzzleList.length) return;
+  puzzleIdx = ((idx % puzzleList.length) + puzzleList.length) % puzzleList.length;
+  const pz = puzzleList[puzzleIdx];
+  currentPuzzleDone = false;
+  $("pz-title").textContent = `${pz.title} (${puzzleIdx + 1}/${puzzleList.length})`;
+  $("pz-prompt").innerHTML = pz.prompt;
+  $("pz-score").textContent = `Đã giải: ${puzzleSolved}`;
+  const fb = $("pz-feedback");
+  fb.className = "puzzle-feedback";
+  fb.innerHTML = "";
+  const turn = pz.fen.split(" ")[1];
+  puzzleBoardUI.flipped = turn === "b";
+  puzzleBoardUI.setPosition(pz.fen);
+}
+
+function onPuzzleMove(moveObj) {
+  const pz = puzzleList[puzzleIdx];
+  if (!pz || currentPuzzleDone) return;
+  const uci = moveObj.from + moveObj.to + (moveObj.promotion || "");
+  const fb = $("pz-feedback");
+  const expected = pz.bestUci;
+  const ok = uci === expected || uci.slice(0, 4) === expected.slice(0, 4);
+  if (ok) {
+    currentPuzzleDone = true;
+    puzzleSolved++;
+    localStorage.setItem(PZ_SOLVED_KEY, String(puzzleSolved));
+    $("pz-score").textContent = `Đã giải: ${puzzleSolved}`;
+    const b = new Chess(pz.fen);
+    b.move(moveObj);
+    puzzleBoardUI.setPosition(b.fen(), {
+      lastMove: moveObj,
+      badge: { sq: moveObj.to, text: "★", color: "#81b64c" },
+    });
+    fb.className = "puzzle-feedback ok";
+    fb.innerHTML = `✅ Chính xác! ${pz.explain}`;
+  } else {
+    fb.className = "puzzle-feedback err";
+    fb.innerHTML = `❌ <b>${esc(moveObj.san)}</b> chưa phải nước tối ưu. Hãy thử lại hoặc bấm 💡 Gợi ý!`;
+    puzzleBoardUI.setPosition(pz.fen);
+  }
+}
+
+$("btn-pz-hint").addEventListener("click", () => {
+  const pz = puzzleList[puzzleIdx];
+  if (!pz) return;
+  const fb = $("pz-feedback");
+  fb.className = "puzzle-feedback hint";
+  fb.innerHTML = `💡 ${pz.hint}`;
+  puzzleBoardUI.setArrows([{ from: pz.bestUci.slice(0, 2), to: pz.bestUci.slice(0, 2), color: "rgba(241,196,15,0.85)" }]);
+  puzzleBoardUI.selected = pz.bestUci.slice(0, 2);
+  puzzleBoardUI.draw();
+});
+
+$("btn-pz-sol").addEventListener("click", () => {
+  const pz = puzzleList[puzzleIdx];
+  if (!pz) return;
+  currentPuzzleDone = true;
+  const b = new Chess(pz.fen);
+  const mv = b.move({ from: pz.bestUci.slice(0, 2), to: pz.bestUci.slice(2, 4), promotion: pz.bestUci[4] || undefined });
+  puzzleBoardUI.setPosition(b.fen(), {
+    lastMove: mv,
+    arrows: [{ from: pz.bestUci.slice(0, 2), to: pz.bestUci.slice(2, 4), color: "rgba(46,204,113,0.85)" }],
+    badge: { sq: mv.to, text: "★", color: "#81b64c" },
+  });
+  const fb = $("pz-feedback");
+  fb.className = "puzzle-feedback hint";
+  fb.innerHTML = `👁️ Đáp án: <b>${esc(mv.san)}</b>. ${pz.explain}`;
+});
+
+$("btn-pz-next").addEventListener("click", () => showPuzzle(puzzleIdx + 1));
+
+function refreshCoach(reloadPuzzles = true) {
+  const games = loadGames();
+  const prof = computePlayerProfile(games);
+  $("coach-elo").textContent = prof.currentElo ? String(prof.currentElo) : "—";
+  $("coach-overall").textContent = prof.n ? `${prof.overall}/100` : "—";
+  $("coach-games-cnt").textContent = `${prof.n} ván đã chấm`;
+
+  if (prof.n > 0) {
+    const d = prof.eloDelta;
+    $("coach-elo-delta").textContent = d > 0
+      ? `📈 +${d} Elo so với 5 ván trước`
+      : d < 0 ? `📉 ${d} Elo so với 5 ván trước` : "➡️ Ổn định so với 5 ván trước";
+  } else {
+    $("coach-elo-delta").textContent = "Phân tích ít nhất 1 ván để tính Elo";
+  }
+
+  drawRadarChart($("radar-chart"), prof.scores, SKILL_META);
+  drawEloChart($("elo-chart"), prof.eloHistory);
+
+  $("skill-grid").innerHTML = SKILL_META.map((m) => {
+    const v = prof.scores[m.key];
+    const col = v >= 75 ? "#7ee787" : v >= 55 ? "#f6d575" : "#ff7b72";
+    return `<div class="skill-item">
+      <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700">
+        <span>${m.icon} ${m.label}</span><span style="color:${col}">${v}/100</span>
+      </div>
+      <div class="skill-bar"><div style="width:${v}%;background:${col}"></div></div>
+    </div>`;
+  }).join("");
+
+  const advHtml = [
+    `<h4 style="margin-top:0">🧠 Nhận xét & Lời khuyên cá nhân hóa</h4>`,
+    `<ul>${prof.advice.map((a) => `<li>${a}</li>`).join("")}</ul>`,
+  ];
+  if (prof.plan.length) {
+    advHtml.push(`<h4>📅 Lộ trình luyện tập đề xuất</h4><ul>${prof.plan.map((p) => `<li>${p}</li>`).join("")}</ul>`);
+  }
+  $("coach-advice-box").innerHTML = advHtml.join("");
+
+  if (reloadPuzzles || !puzzleList.length) {
+    puzzleList = buildTrainingPuzzles(games, prof);
+    showPuzzle(0);
+  }
+}
+
 // ------------------------------------------------------------------ Stats & Settings
 function refreshStats() {
   const S = computeStats(loadGames());
@@ -496,12 +641,118 @@ $("btn-save-cfg").addEventListener("click", () => {
   alert("Đã lưu cài đặt!");
 });
 
+// ------------------------------------------------------------------ Android Screen Recorder
+function initAndroidRecorder() {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return;
+  $("android-rec-card").style.display = "block";
+
+  const syncRecUI = async () => {
+    try {
+      const st = await ScreenRecorder.getStatus();
+      recordingActive = !!st.recording;
+      $("btn-rec-start").textContent = recordingActive ? "⏹ Dừng & Lưu ván (*)" : "▶ Bắt đầu ghi màn hình";
+      $("rec-finish-row").style.display = recordingActive ? "flex" : "none";
+      $("chk-live-sf").disabled = recordingActive;
+      if (recordingActive) {
+        $("chk-live-sf").checked = false;
+        engine.stopLive();
+        $("rec-status").textContent = `${st.statusText} (${st.frameCount} ảnh bàn cờ đã lưu)`;
+      }
+    } catch { /* ignore */ }
+  };
+
+  async function finishAndroidRec(outcome) {
+    try {
+      $("rec-status").textContent = "⏳ Đang tái tạo nước đi từ ảnh màn hình...";
+      const res = await ScreenRecorder.stopRecording();
+      recordingActive = false;
+      $("chk-live-sf").disabled = false;
+      $("btn-rec-start").textContent = "▶ Bắt đầu ghi màn hình";
+      $("rec-finish-row").style.display = "none";
+
+      const frames = res.frames || [];
+      if (frames.length < 2) {
+        $("rec-status").textContent = "Chưa ghi nhận đủ nước đi (cần mở ván từ thế cờ ban đầu).";
+        return;
+      }
+      const games = await reconstructGamesFromFrames(frames, "*");
+      if (!games.length) {
+        $("rec-status").textContent = `Đã chụp ${frames.length} ảnh nhưng chưa nhận ra ván cờ hợp lệ từ thế cờ ban đầu.`;
+        return;
+      }
+      const st = loadSettings();
+      const me = (st.usernames || [])[0] || "Bạn";
+      let lastId = null;
+      for (const g of games) {
+        let finalRes = g.result;
+        if (finalRes === "*" && outcome) {
+          if (outcome === "draw") finalRes = "1/2-1/2";
+          else if (outcome === "win") finalRes = g.whiteBottom ? "1-0" : "0-1";
+          else if (outcome === "loss") finalRes = g.whiteBottom ? "0-1" : "1-0";
+        }
+        const headers = {
+          Event: "Ghi màn hình Android",
+          White: g.whiteBottom ? me : "Đối thủ",
+          Black: g.whiteBottom ? "Đối thủ" : me,
+          Result: finalRes,
+          Date: new Date().toISOString().slice(0, 10).replace(/-/g, "."),
+        };
+        const fullPgn = `[Event "${headers.Event}"]\n[White "${headers.White}"]\n[Black "${headers.Black}"]\n[Result "${headers.Result}"]\n\n${g.pgn} ${finalRes}`;
+        lastId = addGame({
+          pgn: fullPgn, headers, nMoves: g.nMoves, source: "android_screen",
+          myColor: g.whiteBottom ? "w" : "b",
+        });
+      }
+      $("rec-status").textContent = `✅ Đã ghi xong ${games.length} ván từ màn hình!`;
+      refreshLibrary();
+      refreshStats();
+      refreshCoach(true);
+      if (lastId) {
+        loadGame(lastId);
+        runAnalysis(lastId);
+      }
+    } catch (err) {
+      $("rec-status").textContent = "Lỗi dừng ghi: " + err.message;
+    }
+  }
+
+  $("btn-rec-start").addEventListener("click", async () => {
+    if (recordingActive) {
+      await finishAndroidRec(null);
+      return;
+    }
+    try {
+      $("chk-live-sf").checked = false;
+      engine.stopLive();
+      await ScreenRecorder.startRecording();
+      recordingActive = true;
+      $("chk-live-sf").disabled = true;
+      $("btn-rec-start").textContent = "⏹ Dừng & Lưu ván (*)";
+      $("rec-finish-row").style.display = "flex";
+      $("rec-status").textContent = "✅ Đang ghi nền! Hãy chuyển sang app cờ vua bất kỳ để chơi ván mới.";
+    } catch (err) {
+      $("rec-status").textContent = "Không bật được ghi màn hình: " + err.message;
+    }
+  });
+
+  $("btn-rec-win").addEventListener("click", () => finishAndroidRec("win"));
+  $("btn-rec-draw").addEventListener("click", () => finishAndroidRec("draw"));
+  $("btn-rec-loss").addEventListener("click", () => finishAndroidRec("loss"));
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) syncRecUI();
+  });
+  syncRecUI();
+}
+
 // ------------------------------------------------------------------ PWA Service Worker & Init
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
 
+initAndroidRecorder();
 loadSettingsUI();
 refreshLibrary();
 refreshStats();
+refreshCoach(true);
 boardUI.draw();

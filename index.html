@@ -64,6 +64,21 @@
 
       <!-- TAB 2: THƯ VIỆN & NHẬP VÁN -->
       <section class="page" id="page-library">
+        <div class="card" id="android-rec-card" style="display:none">
+          <h4 style="margin-top:0">🎥 Tự ghi ván từ màn hình (Android)</h4>
+          <p id="rec-status" style="font-size:12px;color:var(--muted);margin-bottom:8px">
+            Bấm Bắt đầu → cấp quyền quay màn hình → chuyển sang app cờ vua bất kỳ để chơi. Xong ván quay lại đây bấm kết quả để Stockfish phân tích ngay!
+          </p>
+          <div class="btn-row">
+            <button class="btn primary" id="btn-rec-start">▶ Bắt đầu ghi màn hình</button>
+          </div>
+          <div class="btn-row" id="rec-finish-row" style="display:none">
+            <button class="btn primary" id="btn-rec-win">🏆 Tôi thắng</button>
+            <button class="btn" id="btn-rec-draw">🤝 Hòa</button>
+            <button class="btn danger" id="btn-rec-loss">❌ Tôi thua</button>
+          </div>
+        </div>
+
         <div class="btn-row">
           <button class="btn primary" id="btn-imp-lichess">⬇ Lichess</button>
           <button class="btn primary" id="btn-imp-chesscom">⬇ Chess.com</button>
@@ -76,7 +91,52 @@
         <div id="lib-list"></div>
       </section>
 
-      <!-- TAB 3: THỐNG KÊ NÂNG CAO -->
+      <!-- TAB 3: HUẤN LUYỆN & HỒ SƠ KỲ THỦ -->
+      <section class="page" id="page-coach">
+        <div class="elo-hero">
+          <div>
+            <div class="elo-sub">Elo ước lượng hiện tại (cập nhật theo ván)</div>
+            <div class="elo-num" id="coach-elo">—</div>
+            <div class="elo-sub" id="coach-elo-delta">Chưa đủ dữ liệu phân tích</div>
+          </div>
+          <div style="text-align:right">
+            <div class="elo-sub">Điểm tổng hợp</div>
+            <div class="elo-num" style="color:#58a6ff" id="coach-overall">—</div>
+            <div class="elo-sub" id="coach-games-cnt">0 ván</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h4 style="margin-top:0">🕸️ Hồ sơ 6 chỉ số kỹ năng</h4>
+          <canvas id="radar-chart"></canvas>
+          <div class="skill-grid" id="skill-grid"></div>
+        </div>
+
+        <div class="card">
+          <canvas id="elo-chart"></canvas>
+        </div>
+
+        <div class="card" id="coach-advice-box"></div>
+
+        <div class="card">
+          <div class="sf-row" style="margin-bottom:6px">
+            <h4 style="margin:0" id="pz-title">🎯 Bài tập huấn luyện cá nhân</h4>
+            <span class="pill ok" id="pz-score">Đã giải: 0</span>
+          </div>
+          <p id="pz-prompt" style="font-size:13px;margin-bottom:8px"></p>
+          <div class="board-holder" style="margin-bottom:8px">
+            <canvas id="puzzle-canvas"></canvas>
+          </div>
+          <div class="puzzle-feedback" id="pz-feedback"></div>
+          <div class="btn-row">
+            <button class="btn" id="btn-pz-hint">💡 Gợi ý</button>
+            <button class="btn" id="btn-pz-sol">👁️ Đáp án</button>
+            <button class="btn primary" id="btn-pz-next">Bài tiếp ➡</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: THỐNG KÊ NÂNG CAO -->
       <section class="page" id="page-stats">
         <canvas id="trend-chart"></canvas>
         <div class="card" id="stats-box"></div>
@@ -118,6 +178,7 @@
     <nav class="bottom-nav">
       <button class="nav-btn active" data-tab="review"><span class="ico">♟️</span>Phân tích</button>
       <button class="nav-btn" data-tab="library"><span class="ico">📚</span>Thư viện</button>
+      <button class="nav-btn" data-tab="coach"><span class="ico">🎓</span>Huấn luyện</button>
       <button class="nav-btn" data-tab="stats"><span class="ico">📊</span>Thống kê</button>
       <button class="nav-btn" data-tab="settings"><span class="ico">⚙️</span>Cài đặt</button>
     </nav>
